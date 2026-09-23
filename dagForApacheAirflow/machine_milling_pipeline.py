@@ -21,9 +21,6 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from sqlalchemy import create_engine
 
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
-from imblearn.over_sampling import SMOTE
 
 # ===============================
 # DATABASE CONFIG
@@ -121,37 +118,9 @@ def transform_to_prediction():
     X = df.drop(columns=leakage_cols)
     y = df['Failure_Type']
 
-    # -------- 80 / 10 / 10 SPLIT --------
-    X_train, X_temp, y_train, y_temp = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
-    )
-
-    X_val, X_test, y_val, y_test = train_test_split(
-        X_temp, y_temp, test_size=0.5, random_state=42, stratify=y_temp
-    )
-
-    # -------- SMOTE ONLY TRAIN --------
-    smote = SMOTE(k_neighbors=3, random_state=42)
-    X_resampled, y_resampled = smote.fit_resample(X_train, y_train)
-
-    X_resampled = pd.DataFrame(X_resampled, columns=X.columns)
-
-    # -------- SCALE AFTER SMOTE --------
-    scaler = StandardScaler()
-    cols_to_scale = [
-        'Air_temperature_K',
-        'Process_temperature_K',
-        'Rotational_speed_rpm',
-        'Torque_Nm',
-        'Tool_wear_min',
-        'Power',
-        'Temp_diff'
-    ]
-
-    X_resampled.loc[:, cols_to_scale] = scaler.fit_transform(X_resampled[cols_to_scale])
-
-    df_prediction = X_resampled.copy()
-    df_prediction['Failure_Type'] = y_resampled
+    # Save all original rows. Training owns splitting, scaling, and train-only SMOTE.
+    df_prediction = X.copy()
+    df_prediction['Failure_Type'] = y
 
     engine_prediction = create_engine(PREDICTION_CONN)
     df_prediction.to_sql("model_dataset", engine_prediction, if_exists="replace", index=False)
@@ -209,7 +178,7 @@ def final_data_quality_report():
 
 
     # =====================================================
-    # AFTER TRANSFORM (prediction schema / SMOTE)
+    # AFTER TRANSFORM (prediction schema, before scaling and SMOTE)
     # =====================================================
     engine_pred = create_engine(PREDICTION_CONN)
     df_after = pd.read_sql("SELECT * FROM model_dataset", engine_pred)
@@ -238,14 +207,14 @@ def final_data_quality_report():
 
     plt.figure(figsize=(6,4))
     plt.bar(balance.index.astype(str), balance.values)
-    plt.title("Class Balance AFTER SMOTE")
+    plt.title("Class Balance AFTER Transform (Before SMOTE)")
     plt.xlabel("Failure Type")
     plt.ylabel("Count")
     plt.savefig(f"{after_dir}/class_balance.png")
     plt.close()
 
-    # ---------- scaled feature boxplot ----------
-    cols_to_scale = [
+    # ---------- unscaled feature boxplot ----------
+    feature_cols = [
         'Air_temperature_K',
         'Process_temperature_K',
         'Rotational_speed_rpm',
@@ -256,13 +225,13 @@ def final_data_quality_report():
     ]
 
     plt.figure(figsize=(15,10))
-    for i, col in enumerate(cols_to_scale,1):
+    for i, col in enumerate(feature_cols,1):
         plt.subplot(2,4,i)
         sns.boxplot(y=X[col])
         plt.title(col)
 
     plt.tight_layout()
-    plt.savefig(f"{after_dir}/scaled_boxplot.png")
+    plt.savefig(f"{after_dir}/feature_boxplot.png")
     plt.close()
 
     # ---------- correlation heatmap ----------

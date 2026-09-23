@@ -3,6 +3,14 @@ MLP (Multi-Layer Perceptron) Classification Model
 Neural Network with epoch-based training and loss tracking
 """
 
+from pathlib import Path
+from copy import deepcopy
+import json
+from imblearn.over_sampling import SMOTE
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR.parent / "data"
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -43,7 +51,7 @@ class MLPModel:
             'epochs_completed': 0
         }
     
-    def load_actual_data(self, train_path='../data/ai4i2020_train_resampled.csv', test_path='../data/ai4i2020_test.csv'):
+    def load_actual_data(self, train_path=DATA_DIR / 'ai4i2020_train.csv', test_path=DATA_DIR / 'ai4i2020_test.csv'):
         """
         Load actual predictive maintenance dataset
         """
@@ -74,7 +82,7 @@ class MLPModel:
             print(f"Error: Data file not found - {e}")
             raise
     
-    def prepare_data_with_existing_test(self, X_train_full, y_train_full, X_test, y_test, val_size=0.2):
+    def prepare_data_with_existing_test(self, X_train_full, y_train_full, X_test, y_test, val_size=1/9):
         """
         Split training data into train and validation sets
         Test set is already provided separately
@@ -94,6 +102,11 @@ class MLPModel:
         print(f"  Validation set: {X_val.shape[0]} samples")
         print(f"  Independent test set: {X_test.shape[0]} samples")
         
+        self.split_counts = {'train_before_smote': len(y_train), 'validation': len(y_val), 'test': len(y_test)}
+        X_train_scaled, y_train = SMOTE(k_neighbors=3, random_state=42).fit_resample(X_train_scaled, y_train)
+        self.split_counts['train_after_smote'] = len(y_train)
+        print(f"  Training after SMOTE: {len(y_train)} samples")
+        print(f"  Training class counts: {np.bincount(y_train)}")
         return X_train_scaled, X_val_scaled, X_test_scaled, y_train, y_val, y_test
     
     def train_mlp_with_epochs(self, X_train, y_train, X_val, y_val, 
@@ -164,7 +177,8 @@ class MLPModel:
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_val_accuracy = val_acc
-                self.best_model = mlp
+                self.best_model = deepcopy(mlp)
+                self.history['best_epoch'] = epoch + 1
                 patience_counter = 0
             else:
                 patience_counter += 1
@@ -188,7 +202,7 @@ class MLPModel:
         print(f"Best Validation Loss: {best_val_loss:.4f}")
         print(f"Best Validation Accuracy: {best_val_accuracy:.4f}")
         
-        return mlp
+        return self.best_model
     
     def save_model(self, model_path='mlp_model.pkl', scaler_path='mlp_scaler.pkl'):
         """
@@ -261,6 +275,28 @@ class MLPModel:
         
         return y_pred, y_pred_proba
     
+    def save_results(self, X_val, y_val, X_test, y_test):
+        results = {'split_counts': self.split_counts, 'best_epoch': self.history['best_epoch'],
+                   'epochs_completed': self.history['epochs_completed']}
+        for name, X, y in [('validation', X_val, y_val), ('test', X_test, y_test)]:
+            pred = self.best_model.predict(X)
+            proba = self.best_model.predict_proba(X)
+            results[name] = {
+                'accuracy': accuracy_score(y, pred),
+                'precision_weighted': precision_score(y, pred, average='weighted', zero_division=0),
+                'recall_weighted': recall_score(y, pred, average='weighted', zero_division=0),
+                'f1_weighted': f1_score(y, pred, average='weighted', zero_division=0),
+                'f1_macro': f1_score(y, pred, average='macro', zero_division=0),
+                'log_loss': log_loss(y, proba, labels=self.best_model.classes_),
+                'classification_report': classification_report(y, pred, output_dict=True, zero_division=0),
+            }
+            pd.DataFrame(confusion_matrix(y, pred, labels=self.best_model.classes_),
+                         index=self.best_model.classes_, columns=self.best_model.classes_).to_csv(
+                             BASE_DIR / f'mlp_{name}_confusion_matrix.csv', index_label='true_label')
+        (BASE_DIR / 'mlp_results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+        (BASE_DIR / 'mlp_history.json').write_text(json.dumps(self.history, indent=2), encoding='utf-8')
+        print(f"Results saved to: {BASE_DIR / 'mlp_results.json'}")
+
     def plot_results(self):
         """
         Visualize training results
@@ -288,7 +324,7 @@ class MLPModel:
         axes[1].grid(True, alpha=0.3)
         
         plt.tight_layout()
-        plt.savefig('mlp_training_history.png', dpi=300, bbox_inches='tight')
+        plt.savefig(BASE_DIR / 'mlp_training_history.png', dpi=300, bbox_inches='tight')
         print("\nTraining history plot saved as 'mlp_training_history.png'")
         plt.close()
     
@@ -320,7 +356,7 @@ class MLPModel:
         axes[1].set_xlabel('Predicted Label', fontsize=12)
         
         plt.tight_layout()
-        plt.savefig('mlp_confusion_matrices.png', dpi=300, bbox_inches='tight')
+        plt.savefig(BASE_DIR / 'mlp_confusion_matrices.png', dpi=300, bbox_inches='tight')
         print("Confusion matrices saved as 'mlp_confusion_matrices.png'")
         plt.close()
 
@@ -368,7 +404,8 @@ def main():
     
     # Save model and scaler
     print("\n6. Saving Model and Scaler...")
-    mlp_model.save_model('mlp_model.pkl', 'mlp_scaler.pkl')
+    mlp_model.save_model(BASE_DIR / 'mlp_model.pkl', BASE_DIR / 'mlp_scaler.pkl')
+    mlp_model.save_results(X_val, y_val, X_test_scaled, y_test)
     
     # Summary
     print("\n" + "="*60)

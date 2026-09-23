@@ -4,6 +4,7 @@ import joblib
 import pandas as pd
 import numpy as np
 from sqlalchemy import create_engine
+from imblearn.over_sampling import SMOTE
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
@@ -72,6 +73,15 @@ def scale_data(X_train, X_val, X_test):
     joblib.dump(scaler, f"{MODEL_DIR}/scaler.pkl")
 
     return X_train, X_val, X_test
+
+
+def resample_train_data(X_train, y_train):
+    # Validation and test data must retain their original class distributions.
+    smote = SMOTE(k_neighbors=3, random_state=RANDOM_STATE)
+    X_train, y_train = smote.fit_resample(X_train, y_train)
+
+    print("Train after SMOTE:", X_train.shape)
+    return X_train, y_train
 
 
 def train_model(X_train, y_train, X_val, y_val):
@@ -145,6 +155,7 @@ def main():
     X, y = load_data()
     X_train, X_val, X_test, y_train, y_val, y_test = split_data(X, y)
     X_train, X_val, X_test = scale_data(X_train, X_val, X_test)
+    X_train, y_train = resample_train_data(X_train, y_train)
 
     model, val_metrics = train_model(X_train, y_train, X_val, y_val)
     test_metrics = evaluate(model, X_test, y_test)
